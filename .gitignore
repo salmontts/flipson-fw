@@ -1,0 +1,18 @@
+# PlatformIO
+.pio/
+.vscode/
+!.vscode/extensions.json
+
+# PlatformIO - domyslne foldery z samymi README (nie uzywamy)
+include/
+lib/
+test/
+
+# build / temp
+*.bin
+*.elf
+*.o
+
+# system
+.DS_Store
+Thumbs.db

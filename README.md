@@ -4,9 +4,9 @@ Wieloprotokołowe urządzenie hobbystyczne oparte na ESP32 — własna wersja
 "Flippera" budowana od zera. Firmware napisany w C++ (Arduino / PlatformIO),
 modularny, z jednym wspólnym silnikiem interfejsu.
 
-Status: **moduł IR działa**, **moduł 433 MHz w fazie testów** —
-przechwytywanie, zapis do pamięci flash, odtwarzanie. Kolejne moduły
-(Sub-GHz CC1101, NFC, WiFi) są w planie i podpina się je jako "klocki"
+Status: **moduły IR i Sub-GHz (CC1101) działają**, **433 MHz (FS1000A)
+w fazie testów** — przechwytywanie, zapis do pamięci flash, odtwarzanie.
+Kolejne moduły (NFC, WiFi) są w planie i podpina się je jako "klocki"
 do gotowego szkieletu.
 
 > Projekt edukacyjny. Używaj wyłącznie na własnym sprzęcie i własnych sieciach.
@@ -27,6 +27,14 @@ do gotowego szkieletu.
   - Zapis do pamięci flash, lista, nadawanie, usuwanie
   - Ten sam wzorzec interfejsu co IR
   - Odbiór/zapis działa; filtr szumu i tryb rc-switch do dopracowania
+  - Uwaga: moduł CC1101 robi 433 lepiej — FS1000A traktowany jako legacy
+- **Sub-GHz (CC1101 — programowalny transceiver):**
+  - Nasłuch — surowy capture na wybranej częstotliwości
+  - Wyślij — lista zapisanych, wybór, replay (nadawanie)
+  - Skaner RSSI — pomiar siły sygnału = namierzanie częstotliwości
+  - Presety pasm: 315 / 433.92 / 868.35 / 915 MHz + dostrajanie
+  - Zapis do pamięci flash, usuwanie z potwierdzeniem
+  - Wspólna warstwa sprzętowa (`cc1101_hw`) dla wszystkich ekranów
 
 ---
 
@@ -39,7 +47,8 @@ do gotowego szkieletu.
 | Sterowanie         | Joystick analogowy + przycisk| nawigacja                    |
 | Odbiornik IR       | VS1838B (38 kHz)            | przechwytywanie pilotów       |
 | Nadajnik IR        | KY-005 (940 nm)             | odtwarzanie kodów             |
-| Radio 433 MHz      | FS1000A + odbiornik         | capture / replay 433          |
+| Radio 433 MHz      | FS1000A + odbiornik         | capture / replay 433 (legacy) |
+| Sub-GHz            | CC1101 868MHz + antena 868  | 300-928 MHz: skan/capture/replay |
 
 Pełna mapa połączeń: zobacz **[PINOUT.md](PINOUT.md)**.
 
@@ -66,6 +75,7 @@ Port ustawiony w `platformio.ini` (obecnie `COM7`) — zmień na swój, jeśli i
 Biblioteki (instalują się same przy pierwszym buildzie):
 - `olikraus/U8g2` — obsługa OLED SH1106
 - `crankyoldgit/IRremoteESP8266` — przechwytywanie i nadawanie IR
+- `lsatan/SmartRC-CC1101-Driver-Lib` — obsługa transceivera CC1101
 
 ---
 
@@ -100,10 +110,17 @@ src/
 │   ├── ir_module.h   Interfejs modułu (4 funkcje: init/open/run/isActive)
 │   └── ir_module.cpp Cała logika IR: sprzęt, bank w flash, ekrany.  [DZIAŁA]
 │
-└── rf433/
-    ├── rf433_module.h   Interfejs (taki sam wzorzec co IR)
-    └── rf433_module.cpp Surowy capture 433 przez przerwanie.  [W TESTACH]
-                       Działa odbiór/zapis; filtr szumu do dopracowania.
+├── rf433/
+│   ├── rf433_module.h   Interfejs (taki sam wzorzec co IR)
+│   └── rf433_module.cpp Surowy capture 433 przez przerwanie.  [W TESTACH]
+│                    FS1000A - legacy, CC1101 robi 433 lepiej.
+│
+└── subghz/           Modul CC1101 - podzielony na podmoduly:  [DZIAŁA]
+    ├── subghz_module.cpp  Cienki router: podmenu Nasluch/Wyslij/Skaner
+    ├── cc1101_hw.h/.cpp   Silnik radia: init, freq, presety, RSSI,
+    │                      tryb RX/raw. Wspólny dla wszystkich ekranów.
+    ├── sg_scanner.h/.cpp  Ekran skanera RSSI (namierzanie częstotliwości)
+    └── sg_capture.h/.cpp  Nasluch (capture raw) + Wyslij (replay), bank NVS
 ```
 
 ### Jak moduły gadają z main
@@ -172,9 +189,11 @@ Reszta (nawigacja, rysowanie, debounce) jest już gotowa w silniku.
 - [x] Szkielet: ekran + joystick + menu
 - [x] Refaktor na moduły + wspólny silnik UI
 - [x] Moduł IR: nasłuch / zapis / wysyłka / usuwanie
-- [x] Moduł 433 MHz (raw capture / replay)
-- [ ] Moduł 433: filtr histogramowy (odsiew szumu) + tryb rc-switch
-- [ ] Moduł CC1101 868 MHz
+- [x] Moduł 433 MHz (raw capture / replay) — FS1000A, legacy
+- [x] Moduł Sub-GHz CC1101 (skaner RSSI + capture + replay, 315-915 MHz)
+- [x] Podział Sub-GHz na podmoduly (cc1101_hw + ekrany)
+- [ ] Analiza sygnałów (rozpoznawanie modulacji / protokołu)
+- [ ] Waterfall / wykres widma na CC1101
 - [ ] Moduł NFC (PN532)
 - [ ] Moduł WiFi
 - [ ] Zapis na microSD (eksport baz sygnałów)

@@ -5,6 +5,7 @@
 #include "menu.h"
 #include "ir/ir_module.h"
 #include "rf433/rf433_module.h"
+#include "subghz/subghz_module.h"
 // przyszle moduly:
 // #include "nfc/nfc_module.h"
 
@@ -22,32 +23,29 @@ void setup() {
   display_init();
   ir_init();
   rf433_init();
+  subghz_init();
   // nfc_init();
   openHome();
 }
 
 void loop() {
   // --- jesli modul aktywny, oddaj mu sterowanie ---
-  if (ir_isActive()) {
-    ir_run();
-    // gdy modul sie zamknal (cofnieto z niego) - wroc do menu glownego
-    if (!ir_isActive()) openHome();
-    return;
-  }
-  if (rf433_isActive()) { rf433_run(); if(!rf433_isActive()) openHome(); return; }
+  if (ir_isActive())     { ir_run();     if(!ir_isActive())     openHome(); return; }
+  if (rf433_isActive())  { rf433_run();  if(!rf433_isActive())  openHome(); return; }
+  if (subghz_isActive()) { subghz_run(); if(!subghz_isActive()) openHome(); return; }
 
   // --- menu glowne na silniku ---
   MenuAction a = menu_update();
   if (a == MENU_SELECT) {
     switch (menu_selected()) {
+      case 0: subghz_open(); break;        // Sub-GHz (CC1101)
       case 1: rf433_open(); break;         // 433 MHz
       case 2: ir_open(); break;            // Podczerwien
       // case 3: nfc_open();   break;
       default:
         display_toast("Wkrotce...", homeItems[menu_selected()]);
-        openHome();   // przerysuj menu po toascie
+        openHome();
         break;
     }
   }
-  // MENU_BACK w glownym menu ignorujemy (nie ma gdzie cofac)
 }

@@ -116,21 +116,56 @@ nie gotowej biblioteki — łapie dowolny protokół, także nieznany.
 
 ---
 
+## Sub-GHz — CC1101 868MHz Module (SPI)
+
+Programowalny transceiver 300-928 MHz. **Zasilanie 3.3V, NIE 5V!**
+Linie SPI z ESP (3.3V) bezpośrednio — konwerter NIE potrzebny.
+
+Pady na module (lewa krawędź z góry): `VCC GND MOSI SCLK MISO GDO2 GDO0 CSN`
+Prawa krawędź: `GND ANT GND` — antena (sprężynka) do pada **ANT**.
+
+| CC1101 | ESP32   | Uwaga                        |
+|--------|---------|------------------------------|
+| VCC    | 3V3     | **3.3V! 5V zabije chip**     |
+| GND    | GND     |                              |
+| MOSI   | GPIO23  | SPI dane do chipa            |
+| SCLK   | GPIO18  | SPI zegar                    |
+| MISO   | GPIO19  | SPI dane z chipa             |
+| GDO2   | GPIO27  | wyjście statusu (opcjonalne) |
+| GDO0   | GPIO2   | raw sygnał / przerwanie RX   |
+| CSN    | GPIO5   | SPI chip select              |
+| ANT    | sprężynka | antena ćwierćfalowa 868     |
+
+Test komunikacji: odczyt rejestru wersji chipa powinien dać `0x14`.
+GDO0 na GPIO2 (strap pin) — działa jako przerwanie; gdyby psuł boot,
+przenieść na GPIO25/26.
+
+Nadawanie (replay) **wymaga podłączonej anteny** — TX bez anteny
+może uszkodzić stopień mocy.
+
+---
+
 ## Zestawienie zajętych pinów
 
 | GPIO   | Funkcja            |
 |--------|--------------------|
+| 2      | CC1101 GDO0 (raw)  |
 | 4      | IR nadajnik (TX)   |
+| 5      | CC1101 CSN         |
 | 15     | IR odbiornik (RX)  |
 | 16     | 433 odbiornik (RX) |
 | 17     | 433 nadajnik (TX)  |
+| 18     | CC1101 SCLK        |
+| 19     | CC1101 MISO        |
 | 21     | OLED SDA           |
 | 22     | OLED SCL/SCK       |
+| 23     | CC1101 MOSI        |
+| 27     | CC1101 GDO2        |
 | 32     | Joystick przycisk  |
 | 34     | Joystick oś X      |
 | 35     | Joystick oś Y      |
 
 ### Wolne / zarezerwowane pod przyszłe moduły
 
-CC1101 (SPI), PN532 (I2C/SPI), microSD (SPI) — piny dobierzemy przy
-dokładaniu modułów i dopiszemy tutaj oraz w `config.h`.
+PN532 (I2C — dzieli 21/22 z OLED, własny adres), microSD (SPI — dzieli
+18/19/23 z CC1101, własny CS). Piny CS/IRQ dobierzemy przy dokładaniu.

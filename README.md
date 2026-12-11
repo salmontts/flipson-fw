@@ -1,203 +1,87 @@
-# Flipson-FW
+# flipson-fw
 
-Wieloprotokołowe urządzenie hobbystyczne oparte na ESP32 — własna wersja
-"Flippera" budowana od zera. Firmware napisany w C++ (Arduino / PlatformIO),
-modularny, z jednym wspólnym silnikiem interfejsu.
+**Modularny firmware RF / IR na ESP32**
 
-Status: **moduły IR i Sub-GHz (CC1101) działają**, **433 MHz (FS1000A)
-w fazie testów** — przechwytywanie, zapis do pamięci flash, odtwarzanie.
-Kolejne moduły (NFC, WiFi) są w planie i podpina się je jako "klocki"
-do gotowego szkieletu.
+Wieloprotokołowy firmware w C++ (Arduino / PlatformIO) pisany od zera pod kieszonkowe narzędzie radiowe na ESP32. Projekt opiera się na cienkim routerze w `main.cpp`, niezależnych modułach sprzętowych i jednym wspólnym silniku interfejsu dla ekranu OLED SH1106 oraz joysticka analogowego.
 
-> Projekt edukacyjny. Używaj wyłącznie na własnym sprzęcie i własnych sieciach.
+> ⚠️ **Uwaga:** Projekt edukacyjny i sprzętowy. Testować wyłącznie na własnych urządzeniach i zgodnie z lokalnymi przepisami dotyczącymi pasm radiowych.
 
 ---
 
-## Co już potrafi
+## Moduły i status
 
-- **Menu** sterowane joystickiem analogowym, jeden spójny silnik nawigacji
-- **Podczerwień (IR):**
-  - Nasłuch — przechwytuje kod z dowolnego pilota (NEC i pokrewne)
-  - Zapis — sygnały trafiają do pamięci flash i **przeżywają reset/odłączenie**
-  - Wyślij — lista zapisanych, wybór i nadawanie (z powtórzeniem dla pewności)
-  - Usuwanie zapisanych z potwierdzeniem
-- **433 MHz (radio) — w fazie testów:**
-  - Nasłuch — surowy capture (pomiar czasów zbocz przez przerwanie),
-    łapie dowolny protokół, także nieznany
-  - Zapis do pamięci flash, lista, nadawanie, usuwanie
-  - Ten sam wzorzec interfejsu co IR
-  - Odbiór/zapis działa; filtr szumu i tryb rc-switch do dopracowania
-  - Uwaga: moduł CC1101 robi 433 lepiej — FS1000A traktowany jako legacy
-- **Sub-GHz (CC1101 — programowalny transceiver):**
-  - Nasłuch — surowy capture na wybranej częstotliwości
-  - Wyślij — lista zapisanych, wybór, replay (nadawanie)
-  - Skaner RSSI — pomiar siły sygnału = namierzanie częstotliwości
-  - Presety pasm: 315 / 433.92 / 868.35 / 915 MHz + dostrajanie
-  - Zapis do pamięci flash, usuwanie z potwierdzeniem
-  - Wspólna warstwa sprzętowa (`cc1101_hw`) dla wszystkich ekranów
+* **Sub-GHz (`CC1101`) — stabilny:** Skaner siły sygnału (RSSI) do namierzania aktywnej częstotliwości, surowy nasłuch (raw capture), zapis sygnałów w pamięci nieulotnej NVS/flash oraz nadawanie (replay). Obsługuje presety `315 / 433.92 / 868.35 / 915 MHz` i ręczne dostrajanie przez wspólną warstwę `cc1101_hw`.
+* **Podczerwień (`IR`) — stabilny:** Przechwytywanie kodów z pilotów (NEC i pokrewne), trwały zapis w pamięci flash, ponowne nadawanie oraz usuwanie wpisów z ekranem potwierdzenia.
+* **Radio 433 MHz (`FS1000A`) — legacy / w testach:** Surowy pomiar czasów zboczy na przerwaniach z zapisem do flasha i odtwarzaniem. Moduł zachowany referencyjnie — docelową obsługę pasma 433 MHz przejmuje transceiver `CC1101`.
 
 ---
 
-## Sprzęt
+## Specyfikacja sprzętowa
 
-| Element            | Model                       | Rola                          |
-|--------------------|-----------------------------|-------------------------------|
-| Mikrokontroler     | ESP32-DevKitC V4 (WROOM-32D)| mózg, WiFi + BT               |
-| Ekran              | OLED SH1106 1.3" (I2C)      | interfejs                     |
-| Sterowanie         | Joystick analogowy + przycisk| nawigacja                    |
-| Odbiornik IR       | VS1838B (38 kHz)            | przechwytywanie pilotów       |
-| Nadajnik IR        | KY-005 (940 nm)             | odtwarzanie kodów             |
-| Radio 433 MHz      | FS1000A + odbiornik         | capture / replay 433 (legacy) |
-| Sub-GHz            | CC1101 868MHz + antena 868  | 300-928 MHz: skan/capture/replay |
+| Komponent | Model | Rola w układzie |
+| :--- | :--- | :--- |
+| **Mikrokontroler** | ESP32-DevKitC V4 (WROOM-32D) | Jednostka główna, pamięć NVS/flash, WiFi/BT |
+| **Wyświetlacz** | OLED SH1106 1.3" (I2C) | Interfejs użytkownika |
+| **Sterowanie** | Joystick analogowy z przyciskiem | Nawigacja po listach i akcje kontekstowe |
+| **Transceiver Sub-GHz** | CC1101 (pasmo 300–928 MHz) | Skaner RSSI, raw capture i replay |
+| **Tor IR** | VS1838B (38 kHz) + KY-005 (940 nm) | Odbiór i nadawanie sygnałów podczerwieni |
+| **Tor 433 MHz (legacy)** | FS1000A + odbiornik ASK/OOK | Prosty tor testowy 433 MHz |
 
-Pełna mapa połączeń: zobacz **[PINOUT.md](PINOUT.md)**.
-
-W planie (części już są): CC1101 868 MHz,
-PN532 (NFC/RFID), czytnik microSD, zasilanie z akumulatora Li-Pol + TP4056.
+Pełna rozpiska wyprowadzeń GPIO znajduje się w pliku **[PINOUT.md](PINOUT.md)**.
 
 ---
 
-## Budowa i wgrywanie
+## Architektura
 
-Projekt PlatformIO pod ESP32 (Arduino framework).
+`main.cpp` pełni wyłącznie rolę routera: inicjalizuje sprzęt i przekazuje sterowanie pętli `loop()` do aktywnego modułu wystawianego przez jednolity interfejs czterech funkcji (`*_init()`, `*_open()`, `*_run()`, `*_isActive()`). Rysowanie list, przewijanie i obsługa joysticka z debouncingiem siedzą w jednym silniku `menu`.
 
-```bash
-# w katalogu projektu:
-pio run                 # kompilacja
-pio run --target upload # wgranie na ESP32
-pio device monitor      # podgląd Serial (115200)
-```
-
-Albo z poziomu VS Code: ikony PlatformIO na dolnym pasku (Build / Upload / Monitor).
-
-Port ustawiony w `platformio.ini` (obecnie `COM7`) — zmień na swój, jeśli inny.
-
-Biblioteki (instalują się same przy pierwszym buildzie):
-- `olikraus/U8g2` — obsługa OLED SH1106
-- `crankyoldgit/IRremoteESP8266` — przechwytywanie i nadawanie IR
-- `lsatan/SmartRC-CC1101-Driver-Lib` — obsługa transceivera CC1101
-
----
-
-## Architektura — jak to jest poukładane
-
-Główna idea: **cienki `main`, samodzielne moduły, jeden wspólny silnik UI.**
-`main.cpp` nie wie *jak* działa IR — wie tylko, że istnieje moduł, który sam
-się obsługuje. Dzięki temu dodanie nowego modułu prawie nie rusza `main`.
-
-```
+```text
 src/
-├── config.h          Wszystkie piny i stałe w jednym miejscu.
-│                     Dodajesz moduł? Dopisujesz jego piny TUTAJ.
-│
-├── input.h / .cpp    Joystick: czyta osie i przycisk, zwraca czyste
-│                     kierunki (UP/DOWN/LEFT/RIGHT) i klik z debounce.
-│                     Reszta kodu nie dotyka analogRead().
-│
-├── display.h / .cpp  Ekran: inicjalizacja OLED + wspólne rysowanie
-│                     (toast, ekran potwierdzenia TAK/NIE).
-│
-├── menu.h / .cpp     SILNIK MENU. Uniwersalna nawigacja po liście:
-│                     góra/dół/klik/lewo/prawo, scroll, podświetlenie.
-│                     Napisany RAZ — używają go wszystkie ekrany.
-│                     Zwraca akcję: SELECT / BACK / RIGHT / IDLE.
-│
-├── main.cpp          ROUTER. setup() + loop(). Trzyma menu główne,
-│                     oddaje sterowanie aktywnemu modułowi, po wyjściu
-│                     z modułu wraca do menu głównego.
-│
+├── config.h             # Definicje pinów GPIO i stałych sprzętowych
+├── input.h / .cpp       # Odczyt osi joysticka, mapowanie kierunków i debounce przycisku
+├── display.h / .cpp     # Obsługa OLED SH1106, komunikaty toast i ekrany potwierdzeń
+├── menu.h / .cpp        # Wspólny silnik list i nawigacji (SELECT / BACK / RIGHT / IDLE)
+├── main.cpp             # Menu główne i przekazywanie pętli loop() do aktywnego modułu
 ├── ir/
-│   ├── ir_module.h   Interfejs modułu (4 funkcje: init/open/run/isActive)
-│   └── ir_module.cpp Cała logika IR: sprzęt, bank w flash, ekrany.  [DZIAŁA]
-│
+│   └── ir_module.h/.cpp # Przechwytywanie, bank w pamięci flash i nadawanie IR
 ├── rf433/
-│   ├── rf433_module.h   Interfejs (taki sam wzorzec co IR)
-│   └── rf433_module.cpp Surowy capture 433 przez przerwanie.  [W TESTACH]
-│                    FS1000A - legacy, CC1101 robi 433 lepiej.
-│
-└── subghz/           Modul CC1101 - podzielony na podmoduly:  [DZIAŁA]
-    ├── subghz_module.cpp  Cienki router: podmenu Nasluch/Wyslij/Skaner
-    ├── cc1101_hw.h/.cpp   Silnik radia: init, freq, presety, RSSI,
-    │                      tryb RX/raw. Wspólny dla wszystkich ekranów.
-    ├── sg_scanner.h/.cpp  Ekran skanera RSSI (namierzanie częstotliwości)
-    └── sg_capture.h/.cpp  Nasluch (capture raw) + Wyslij (replay), bank NVS
+│   └── rf433_module.*   # Surowy capture/replay 433 MHz na przerwaniach (FS1000A)
+└── subghz/
+    ├── subghz_module.*  # Podmenu modułu CC1101 (Nasłuch / Wyślij / Skaner)
+    ├── cc1101_hw.h/.cpp # Warstwa sprzętowa CC1101: inicjalizacja, częstotliwości, RSSI, RX/TX
+    ├── sg_scanner.*     # Ekran skanera RSSI
+    └── sg_capture.*     # Nagrywanie raw, replay i obsługa banku sygnałów w NVS
 ```
 
-### Jak moduły gadają z main
-
-Każdy moduł wystawia cztery funkcje:
-
-```cpp
-void modul_init();      // raz w setup() — inicjalizacja sprzętu
-void modul_open();      // wejście w moduł (z menu głównego)
-void modul_run();       // wołane w loop() gdy moduł aktywny
-bool modul_isActive();  // czy moduł trzyma sterowanie
-```
-
-`main` w pętli sprawdza `isActive()` — jeśli moduł aktywny, oddaje mu cały
-`loop()` przez `run()`. Moduł rządzi sobą sam, dopóki user nie cofnie (lewo),
-co ustawia go z powrotem na nieaktywny.
-
-### Silnik menu — wzorzec użycia
-
-Ekran-lista nie czyta joysticka ręcznie. Mówi silnikowi co pokazać i pyta,
-co user zrobił:
-
-```cpp
-menu_begin("TYTUL", pozycje, ile);      // przygotuj listę
-menu_setHint("klik:wybierz  L:wroc");   // pasek podpowiedzi (opcjonalnie)
-
-// w pętli:
-MenuAction a = menu_update();           // rysuje + obsługuje joystick
-if (a == MENU_SELECT) { /* menu_selected() = która pozycja */ }
-if (a == MENU_BACK)   { /* cofnięto (lewo) */ }
-if (a == MENU_RIGHT)  { /* akcja kontekstowa (prawo) */ }
-```
-
-Dzięki temu nawigacja jest **identyczna wszędzie** — jeden kod, zero
-rozjechanych zachowań między ekranami.
+| Ruch joysticka | Akcja w interfejsie |
+| :--- | :--- |
+| **Góra / Dół** | Nawigacja po pozycjach listy |
+| **Klik** | Zatwierdzenie wyboru / uruchomienie akcji |
+| **Lewo** | Powrót o jeden poziom wyżej |
+| **Prawo** | Akcja kontekstowa (np. usunięcie zapisanego sygnału) |
 
 ---
 
-## Sterowanie (standard w całym Flipsonie)
+## Kompilacja i wgrywanie
 
-| Ruch       | Akcja                          |
-|------------|--------------------------------|
-| Góra / Dół | nawigacja po liście            |
-| Klik       | zatwierdź / wejdź / wykonaj    |
-| Lewo       | cofnij o poziom                |
-| Prawo      | akcja kontekstowa (np. usuń)   |
+Projekt budowany jest w środowisku PlatformIO (`framework = arduino`, `board = esp32dev`). Zależności (`olikraus/U8g2`, `crankyoldgit/IRremoteESP8266`, `lsatan/SmartRC-CC1101-Driver-Lib`) pobierają się automatycznie przy pierwszej kompilacji:
 
----
-
-## Jak dodać nowy moduł (np. 433 MHz)
-
-1. Dopisz piny modułu w `config.h`.
-2. Utwórz `src/rf433/rf433_module.h` i `.cpp` — skopiuj wzorzec z `ir/`.
-   Wystaw cztery funkcje: `rf433_init/open/run/isActive`.
-3. W `main.cpp` odkomentuj/dodaj trzy linie:
-   - `rf433_init();` w `setup()`
-   - obsługę `rf433_isActive()` / `rf433_run()` w `loop()`
-   - `case` w switchu menu głównego → `rf433_open()`
-
-Reszta (nawigacja, rysowanie, debounce) jest już gotowa w silniku.
+```sh
+pio run                   # kompilacja firmware
+pio run --target upload   # wgranie na ESP32 (port szeregowy ustawisz w platformio.ini)
+pio device monitor        # monitor portu szeregowego (115200 baud)
+```
 
 ---
 
 ## Roadmapa
 
-- [x] Szkielet: ekran + joystick + menu
-- [x] Refaktor na moduły + wspólny silnik UI
-- [x] Moduł IR: nasłuch / zapis / wysyłka / usuwanie
-- [x] Moduł 433 MHz (raw capture / replay) — FS1000A, legacy
-- [x] Moduł Sub-GHz CC1101 (skaner RSSI + capture + replay, 315-915 MHz)
-- [x] Podział Sub-GHz na podmoduly (cc1101_hw + ekrany)
-- [ ] Analiza sygnałów (rozpoznawanie modulacji / protokołu)
-- [ ] Waterfall / wykres widma na CC1101
-- [ ] Moduł NFC (PN532)
-- [ ] Moduł WiFi
-- [ ] Zapis na microSD (eksport baz sygnałów)
-- [ ] Zasilanie bateryjne + obudowa
-- [ ] Dopieszczenie UI (fonty, ikony, splash screen)
-- [ ] CLAUDE.md — instrukcja rozwijania projektu z pomocą AI
-      (kontekst + wzorzec modułu do wklejenia, żeby każdy mógł dorobić swój)
+- [x] Wspólny silnik UI (OLED SH1106 + joystick) i modularny router w `main.cpp`
+- [x] Moduł IR z trwałym zapisem w pamięci flash
+- [x] Moduł Sub-GHz na `CC1101` (skaner RSSI, raw capture, replay w pasmach 315–915 MHz)
+- [x] Wydzielenie wspólnej warstwy sprzętowej `cc1101_hw`
+- [ ] Rozpoznawanie modulacji i popularnych protokołów Sub-GHz
+- [ ] Widok widma (waterfall) na ekranie OLED dla `CC1101`
+- [ ] Moduł NFC / RFID (`PN532`) oraz moduł diagnostyki WiFi
+- [ ] Obsługa kart microSD do eksportu banków sygnałów
+- [ ] Zasilanie z ogniwa Li-Pol (`TP4056`) i wydruk obudowy
